@@ -1,4 +1,5 @@
 import { App, Modal, Plugin, PluginSettingTab, Setting, TFile, Notice, MarkdownView, TFolder } from "obsidian";
+import * as obsidian from "obsidian";
 import { createApp, type App as VueApp } from "vue";
 import SettingsPage from "./ui/settings.vue";
 
@@ -10,6 +11,10 @@ import { createCoreApiClient, createConsoleApiClient } from '@halo-dev/api-clien
 import axios from 'axios';
 import { marked } from 'marked';
 import "./styles/obsidian-overrides.css";
+import "./styles/xhalo.css";
+import { install as installHaloSync } from "../halo-sync.cjs";
+import { createSettingTab } from "../settings-tab.cjs";
+import { registerHomeDashboard } from "../home-dashboard.cjs";
 import * as path from 'path';
 import * as crypto from 'crypto';
 import mime from 'mime';
@@ -86,6 +91,7 @@ interface MyPluginSettings {
   haloDefaultCategory: string;
   haloDefaultTags: string[];
   haloAutoPublish: boolean;
+  publishedPosts?: Record<string, string>;
   // 发布历史
   publishHistory: PublishHistory[];
   // 文章归档设置
@@ -173,7 +179,23 @@ export default class MyPlugin extends Plugin {
     (window as any).HaloConfigModal = HaloConfigModal;
     (window as any).UpyunConfigModal = UpyunConfigModal;
     
-    this.addSettingTab(new SampleSettingTab(this.app, this));
+    let settingTab: PluginSettingTab;
+    const openWithRefresh = (modal: Modal) => {
+      const onClose = modal.onClose.bind(modal);
+      modal.onClose = () => {
+        onClose();
+        settingTab.display();
+      };
+      modal.open();
+    };
+    const openHalo = () => openWithRefresh(new HaloConfigModal(this.app, this));
+    const openUpyun = () => openWithRefresh(new UpyunConfigModal(this.app, this));
+    const SettingTab = createSettingTab(this, obsidian, { openHalo, openUpyun });
+    settingTab = new SettingTab(this.app, this);
+    this.addSettingTab(settingTab);
+    const haloSync = installHaloSync(this, obsidian, marked, openUpyun);
+    haloSync.register();
+    registerHomeDashboard(this, obsidian);
     this.processor = new NoteCardsProcessor(this.app, this.settings);
 
     // 注册笔记卡片代码块处理器
@@ -1199,41 +1221,29 @@ export default class MyPlugin extends Plugin {
   }
 
   private parseFrontmatter(content: string): { frontmatter: any, content: string } {
-    const frontmatterRegex = /^---\s*\n([\s\S]*?)\n---\s*\n([\s\S]*)$/;
+    const frontmatterRegex = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
     const match = content.match(frontmatterRegex);
-    
-    if (match) {
-      try {
-        // 简单的YAML解析（仅支持基本格式）
-        const frontmatterText = match[1];
-        const frontmatter: any = {};
-        
-        frontmatterText.split('\n').forEach(line => {
-          const colonIndex = line.indexOf(':');
-          if (colonIndex > 0) {
-            const key = line.substring(0, colonIndex).trim();
-            const value = line.substring(colonIndex + 1).trim();
-            
-            // 处理不同类型的值
-            if (value === 'true') {
-              frontmatter[key] = true;
-            } else if (value === 'false') {
-              frontmatter[key] = false;
-            } else if (!isNaN(Number(value)) && value !== '') {
-              frontmatter[key] = Number(value);
-            } else {
-              frontmatter[key] = value.replace(/^["']|["']$/g, ''); // 移除引号
-            }
-          }
-        });
-        
-        return { frontmatter, content: match[2] };
-      } catch (error) {
-        console.warn('解析frontmatter失败:', error);
-      }
-    }
-    
-    return { frontmatter: {}, content };
+    if (!match) return { frontmatter: {}, content };
+    const parsed = obsidian.parseYaml(match[1]);
+    const frontmatter = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    return { frontmatter, content: content.slice(match[0].length) };
+  }
+
+  private resolvePublishFlag(frontmatter: any): boolean {
+    const publish = frontmatter?.publish;
+    if (publish === false || publish === 'false') return false;
+    if (publish === true || publish === 'true') return true;
+    return this.settings.haloAutoPublish;
+  }
+
+  private async resolvePublishedPostName(file: TFile, frontmatter: any): Promise<string | undefined> {
+    const bound = frontmatter?.haloPostId || this.settings.publishedPosts?.[file.path];
+    if (bound) return String(bound);
+    if (!this.settings.enableArchive) return;
+    const archive = await this.checkArchiveForExistingPost(file);
+    if (!archive.exists || !archive.file) return;
+    const previous = this.parseFrontmatter(await this.app.vault.read(archive.file)).frontmatter;
+    return previous?.haloPostId ? String(previous.haloPostId) : undefined;
   }
 
   private getCategories(frontmatter: any): string[] {
@@ -1578,7 +1588,7 @@ export default class MyPlugin extends Plugin {
     }
   }
   
-  private async archivePublishedPost(file: TFile, postId: string, isUpdate: boolean): Promise<void> {
+  private async archivePublishedPost(file: TFile, postId: string, isUpdate: boolean, publishedContent?: string): Promise<void> {
     try {
       // 确保归档文件夹路径格式正确
       let archiveFolderPath = this.settings.archiveFolderPath.trim();
@@ -1624,13 +1634,13 @@ export default class MyPlugin extends Plugin {
       }
 
       // 读取原始文件内容
-      let content = await this.app.vault.read(file);
+      let content = publishedContent ?? await this.app.vault.read(file);
       
       // 处理文章中的本地图片，确保归档文件中的图片链接也被替换
       if (this.settings.debugMode) {
         this.logger.info('处理归档文件中的图片链接...');
       }
-      content = await this.uploadAndReplaceImages(content);
+      if (publishedContent === undefined) content = await this.uploadAndReplaceImages(content);
       
       // 查找已存在的归档文件
       const archiveCheckResult = await this.checkArchiveForExistingPost(file);

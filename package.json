@@ -4,6 +4,7 @@
   "description": "A plugin development template for devs who want to use vue in Obsidian.",
   "main": "main.js",
   "scripts": {
+    "test": "node --test tests/*.test.cjs",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --ignore-path .gitignore",
     "type-check": "vue-tsc --noEmit -p tsconfig.app.json --composite false",
     "dev": "npm run lint && vite build --watch",

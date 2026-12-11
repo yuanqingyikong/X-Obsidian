@@ -54,6 +54,7 @@ export default defineConfig(() => {
       sourcemap: isWatch ? "inline" : false,
       commonjsOptions: {
         ignoreTryCatch: false,
+        include: [/node_modules/, /\.cjs$/],
       },
       lib: {
         entry: fileURLToPath(new URL("./src/starterIndex.ts", import.meta.url)),
@@ -95,6 +96,7 @@ export default defineConfig(() => {
           "@lezer/lr",
           "@lezer/highlight",
           ...builtins,
+          /^node:/,
         ],
       },
       // Use root as the output dir
