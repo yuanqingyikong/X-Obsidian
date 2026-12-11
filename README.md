@@ -56,7 +56,7 @@ npm run build
 
 测试使用 Node.js 22 或更新版本。Halo 同步、图片处理、配色与界面模块在仓库根目录的 `.cjs` 文件中，由 TypeScript 入口加载并打包进 `main.js`。构建结果包括 `main.js`、`styles.css` 与 `manifest.json`。
 
-此提交将 Halo 模块接入原有 TypeScript 项目。已安装的 0.2.6 完整部署版另外保存在个人 Obsidian 仓库中。
+此提交将 Halo 模块接入原有 0.0.2 TypeScript 项目，构建产物用于验证本节功能。已安装的 0.2.6 完整部署版另外保存在个人 Obsidian 仓库中。0.2.6 还提供 Pi 桥接与文章剪藏，这两部分需要补齐源码后再合并完整发布包。
 
 ### Banner 头图管理
 
